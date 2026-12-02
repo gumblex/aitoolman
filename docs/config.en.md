@@ -59,6 +59,17 @@ Additional notes:
 * For "anthropic" format, `headers` should include `"X-Api-Key"` and `"anthropic-version" = "2023-06-01"`; `body_options` should include `max_tokens`
 * For "responses" format, `headers` should include `Authorization`; `body_options` can be configured according to the provider documentation, e.g. `store`, `reasoning`
 
+When referencing an uploaded file via `file_id`, some providers require additional request headers (e.g. Anthropic's file-related beta header). Model-level `headers` are merged with `[default].headers`, with model-level keys taking precedence, so such headers can be passed through here:
+
+```toml
+[api."claude-sonnet"]
+url = "https://api.anthropic.com/v1/messages"
+type = "anthropic"
+model = "claude-sonnet-4"
+headers = { "X-Api-Key" = "sk-xxx", "anthropic-version" = "2023-06-01", "anthropic-beta" = "files-api-2025-04-14" }
+body_options.max_tokens = 4096
+```
+
 
 ### 1.4 [model_tag] / [model_provider] Section
 Model routing uses two configuration groups: `model_provider` groups multiple providers of the same effective model into one logical model, mainly for load balancing and availability; `model_tag` selects concrete models by cost and effect.
@@ -85,7 +96,7 @@ cheap = ["doubao-seed-2.0-mini", "qwen-flash", "deepseek"]
 Model weights within a tag list are calculated by position, with earlier entries receiving higher weights. All models in a nested list share the weight of that position; tag combinations are ordered by combined score. The `rank_adjust_ratio` parameter controls the decay rate of ranking weights and defaults to 0.25.
 
 **Global :N Syntax:**
-When calling `resolve_model` or passing the module `model_name`, a single string is accepted, with multiple tags separated by commas. A trailing `:N` suffix starts from the Nth candidate and moves preceding candidates to the end. `:N` always rotates at the model layer; the rotation target of `model_rank` is determined by `rank_by_model`: with `rank_by_model=True`, `model_rank` accumulates with `:N` at the model layer; with `rank_by_model=False` (default), `model_rank` only rotates the expanded provider list. When user code catches a retriable error, it can increment `model_rank` and retry with the next candidate. A non-integer suffix or an unmatched item raises `LLMNoAvailableModelError`.
+When calling `resolve_model` or passing the module `model_name`, a single string is accepted, with multiple tags separated by commas. A trailing `:N` suffix starts from the Nth candidate and moves preceding candidates to the end. Both `:N` and `model_rank` rotate at the logical model layer and their rotations accumulate (`model_rank` incremented by 1 is equivalent to appending `:2`); after logical models are expanded into a provider list, `provider_rank` rotates that provider list. When both are non-zero, the model layer is rotated first, then the provider layer; both default to 0, meaning no rotation. When user code catches a retriable error, it can increment `model_rank` to switch to the next model, or increment `provider_rank` to switch among providers of the same model, and then retry. A non-integer suffix or an unmatched item raises `LLMNoAvailableModelError`.
 
 
 ### 1.5 [http] Section

@@ -102,7 +102,7 @@ class LLMClient(abc.ABC):
             messages: Optional[List[Message]] = None,
             context_id: Optional[str] = None,
             model_rank: int = 0,
-            rank_by_model: bool = False
+            provider_rank: int = 0
     ) -> List[Tuple[str, float]]:
         """解析出最终使用的真实模型名及其评分
 
@@ -110,8 +110,8 @@ class LLMClient(abc.ABC):
             tags: 标签/模型名/逻辑模型名，多个以英文逗号分隔，末尾可带 :N 全局旋转后缀
             messages: 可选消息列表，用于Token数估算过滤
             context_id: 可选上下文 ID，用于稳定随机排序的种子
-            model_rank: 候选偏移量，旋转对象由 rank_by_model 决定
-            rank_by_model: 为 True 时 model_rank 在模型层旋转后再按提供商展开，否则作用于展开后的提供商列表
+            model_rank: 逻辑模型层的候选偏移量，与 :N 全局旋转量累加
+            provider_rank: 提供商列表的候选偏移量，在逻辑模型展开为提供商后旋转
 
         Returns:
             提供商名与模型层评分的列表
@@ -196,13 +196,13 @@ class LLMLocalClient(LLMClient):
             messages: Optional[List[Message]] = None,
             context_id: Optional[str] = None,
             model_rank: int = 0,
-            rank_by_model: bool = False
+            provider_rank: int = 0
     ) -> List[Tuple[str, float]]:
         if not tags:
             raise LLMNoAvailableModelError("No tags provided.")
         return self.provider_manager.resolve_model(
             tags, messages, context_id=context_id or self.client_id,
-            model_rank=model_rank, rank_by_model=rank_by_model)
+            model_rank=model_rank, provider_rank=provider_rank)
 
     async def update_config(self, new_config: Dict[str, Any]):
         self.provider_manager.update_config(new_config)

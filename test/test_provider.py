@@ -310,6 +310,177 @@ class TestOpenAIFormat(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raw["reasoning_content"], "Think")
         self.assertEqual(raw["tool_calls"][0]["function"]["arguments"], '{"a": 1}')
 
+    def test_serialize_chat_media_image_url(self):
+        """image 的 URL 转为 image_url 内容块"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="image", url="https://example.com/a.png")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "image_url",
+                "image_url": {"url": "https://example.com/a.png"}
+            }]
+        })
+
+    def test_serialize_chat_media_image_file_id(self):
+        """image 有 file_id 时优先于 url"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="image", file_id="file-1",
+                         url="https://example.com/a.png")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "image_url",
+                "image_url": {"file_id": "file-1"}
+            }]
+        })
+
+    def test_serialize_chat_media_video(self):
+        """video 转为 video_url 内容块，支持 url 与 file_id"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="video", url="https://example.com/v.mp4"),
+            MediaContent(media_type="video", file_id="file-v")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [
+                {"type": "video_url", "video_url": {"url": "https://example.com/v.mp4"}},
+                {"type": "video_url", "video_url": {"file_id": "file-v"}}
+            ]
+        })
+
+    def test_serialize_chat_media_audio_data(self):
+        """audio 的 data 与推导出的 format 转为 input_audio 内容块"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="audio", data="QUJD", mime_type="audio/wav")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_audio",
+                "input_audio": {"data": "QUJD", "format": "wav"}
+            }]
+        })
+
+    def test_serialize_chat_media_audio_file_id(self):
+        """audio 有 file_id 时转为 file_id 内容块"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="audio", file_id="file-a")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_audio",
+                "input_audio": {"file_id": "file-a"}
+            }]
+        })
+
+    def test_serialize_chat_media_audio_file_id_with_mime(self):
+        """audio 的 file_id 可从 mime_type 推导格式时一并带上 format"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="audio", file_id="file-a", mime_type="audio/wav")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_audio",
+                "input_audio": {"file_id": "file-a", "format": "wav"}
+            }]
+        })
+
+    def test_serialize_chat_media_audio_file_id_with_filename(self):
+        """audio 的 file_id 可从文件名推导格式时一并带上 format"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="audio", file_id="file-a", filename="sample.mp3")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_audio",
+                "input_audio": {"file_id": "file-a", "format": "mp3"}
+            }]
+        })
+
+    def test_serialize_chat_media_audio_file_id_uninferable_format(self):
+        """audio 的 file_id 无法推导格式时只保留 file_id，不报错"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="audio", file_id="file-a",
+                         mime_type="application/octet-stream")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_audio",
+                "input_audio": {"file_id": "file-a"}
+            }]
+        })
+
+    def test_serialize_chat_media_audio_url_only_raises(self):
+        """audio 仅有 url 时无法映射，抛 ValueError"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="audio", url="https://example.com/a.mp3")])
+        with self.assertRaises(ValueError):
+            self.format_strategy.serialize_message(message)
+
+    def test_serialize_chat_media_file_data(self):
+        """file 的 data 与 filename 转为 file 内容块"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="file", data="QUJD",
+                         mime_type="application/pdf", filename="/tmp/report.pdf")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "file",
+                "file": {"file_data": "QUJD", "filename": "report.pdf"}
+            }]
+        })
+
+    def test_serialize_chat_media_file_default_filename(self):
+        """file 缺 filename 时按 mime 推导默认文件名"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="file", data="QUJD", mime_type="application/pdf")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "file",
+                "file": {"file_data": "QUJD", "filename": "file.pdf"}
+            }]
+        })
+
+    def test_serialize_chat_media_file_file_id(self):
+        """file 有 file_id 时转为 file_id 内容块"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="file", file_id="file-f")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "file",
+                "file": {"file_id": "file-f"}
+            }]
+        })
+
+    def test_serialize_chat_media_file_url_only_raises(self):
+        """file 仅有 url 时无法映射，抛 ValueError"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="file", url="https://example.com/a.pdf")])
+        with self.assertRaises(ValueError):
+            self.format_strategy.serialize_message(message)
+
+    def test_serialize_chat_media_options_override(self):
+        """options 直接合并到内容块顶层"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="image", url="https://example.com/a.png",
+                         options={"detail": "high"})])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "image_url",
+                "image_url": {"url": "https://example.com/a.png"},
+                "detail": "high"
+            }]
+        })
+
+    def test_serialize_chat_media_unsupported_type_raises(self):
+        """不支持的 media_type 抛 ValueError"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="unknown", url="https://example.com/x")])
+        with self.assertRaises(ValueError):
+            self.format_strategy.serialize_message(message)
+
 
 class TestAnthropicFormat(unittest.TestCase):
     def setUp(self):
@@ -582,6 +753,97 @@ class TestAnthropicFormat(unittest.TestCase):
         self.assertEqual(event.content, "")
 
 
+    def test_serialize_media_image_sources(self):
+        """image 支持 file_id、http URL、base64 data 三种 source"""
+        cases = [
+            (MediaContent(media_type="image", file_id="file-1"),
+             {"type": "file", "file_id": "file-1"}),
+            (MediaContent(media_type="image", url="https://example.com/a.png"),
+             {"type": "url", "url": "https://example.com/a.png"}),
+            (MediaContent(media_type="image", data="QUJD", mime_type="image/png"),
+             {"type": "base64", "media_type": "image/png", "data": "QUJD"}),
+        ]
+        for media, source in cases:
+            with self.subTest(source=source["type"]):
+                self.assertEqual(
+                    self.format_strategy.serialize_message(
+                        Message(role="user", content=None, media_content=[media])),
+                    {"role": "user",
+                     "content": [{"type": "image", "source": source}]})
+
+    def test_serialize_media_image_unsupported_url_raises(self):
+        """非 http(s)/data URL 的 image 显式报错"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="image", url="ftp://example.com/a.png")])
+        with self.assertRaises(ValueError):
+            self.format_strategy.serialize_message(message)
+
+    def test_serialize_media_video_source(self):
+        """video 使用与 image 相同的 source 规则"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="video", url="https://example.com/v.mp4")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "video",
+                "source": {"type": "url", "url": "https://example.com/v.mp4"}
+            }]
+        })
+
+    def test_serialize_media_document_sources(self):
+        """document 支持 file_id、base64 pdf、text、url 四种 source"""
+        cases = [
+            (MediaContent(media_type="file", file_id="file-1"),
+             {"type": "file", "file_id": "file-1"}),
+            (MediaContent(media_type="file", data="QUJD",
+                          mime_type="application/pdf"),
+             {"type": "base64", "media_type": "application/pdf", "data": "QUJD"}),
+            (MediaContent(media_type="file", data="aGVsbG8=",
+                          mime_type="text/plain"),
+             {"type": "text", "media_type": "text/plain", "data": "hello"}),
+            (MediaContent(media_type="file", url="https://example.com/a.pdf"),
+             {"type": "url", "url": "https://example.com/a.pdf"}),
+        ]
+        for media, source in cases:
+            with self.subTest(source=source["type"]):
+                self.assertEqual(
+                    self.format_strategy.serialize_message(
+                        Message(role="user", content=None, media_content=[media])),
+                    {"role": "user",
+                     "content": [{"type": "document", "source": source}]})
+
+    def test_serialize_media_audio_raises(self):
+        """Anthropic 无音频输入块，audio 抛 ValueError"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="audio", data="QUJD", mime_type="audio/wav")])
+        with self.assertRaises(ValueError):
+            self.format_strategy.serialize_message(message)
+
+    def test_serialize_media_options_override(self):
+        """options 直接合并到内容块顶层"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="file", data="QUJD",
+                         mime_type="application/pdf",
+                         options={"title": "报告", "citations": {"enabled": True}})])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "document",
+                "source": {"type": "base64", "media_type": "application/pdf",
+                           "data": "QUJD"},
+                "title": "报告",
+                "citations": {"enabled": True}
+            }]
+        })
+
+    def test_serialize_media_unsupported_type_raises(self):
+        """不支持的 media_type 抛 ValueError"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="unknown", url="https://example.com/x")])
+        with self.assertRaises(ValueError):
+            self.format_strategy.serialize_message(message)
+
+
 class TestResponsesFormat(unittest.IsolatedAsyncioTestCase):
     """OpenAI Responses API 格式策略测试"""
 
@@ -701,6 +963,117 @@ class TestResponsesFormat(unittest.IsolatedAsyncioTestCase):
                 {"type": "input_text", "text": "看图"},
                 {"type": "input_image", "image_url": "data:image/png;base64,xxx"}
             ]
+        })
+
+    def test_serialize_responses_media_image_url_and_file_id(self):
+        """image 转为 input_image，支持 url 与 file_id 两种来源"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="image", url="https://example.com/a.png"),
+            MediaContent(media_type="image", file_id="file-1")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [
+                {"type": "input_image", "image_url": "https://example.com/a.png"},
+                {"type": "input_image", "file_id": "file-1"}
+            ]
+        })
+
+    def test_serialize_responses_media_video_to_input_video(self):
+        """video 转为 input_video，不再产生 input_image"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="video", url="https://example.com/v.mp4"),
+            MediaContent(media_type="video", file_id="file-v")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [
+                {"type": "input_video", "video_url": "https://example.com/v.mp4"},
+                {"type": "input_video", "file_id": "file-v"}
+            ]
+        })
+
+    def test_serialize_responses_media_audio_data(self):
+        """audio 的 data 与推导出的 format 转为 input_audio"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="audio", data="QUJD", mime_type="audio/mpeg")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_audio",
+                "input_audio": {"data": "QUJD", "format": "mp3"}
+            }]
+        })
+
+    def test_serialize_responses_media_audio_unmappable_raises(self):
+        """audio 缺少 data 时抛 ValueError（file_id 与 url 均无法映射）"""
+        for media in (
+            MediaContent(media_type="audio", url="https://example.com/a.mp3"),
+            MediaContent(media_type="audio", file_id="file-a"),
+        ):
+            with self.subTest(media=media):
+                message = Message(role="user", content=None, media_content=[media])
+                with self.assertRaises(ValueError):
+                    self.format_strategy.serialize_message(message)
+
+    def test_serialize_responses_media_file_data(self):
+        """file 的 data 与 filename 转为 input_file"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="file", data="QUJD",
+                         mime_type="application/pdf", filename="report.pdf")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_file",
+                "file_data": "QUJD",
+                "filename": "report.pdf"
+            }]
+        })
+
+    def test_serialize_responses_media_file_default_filename(self):
+        """file 缺 filename 时按 mime 推导默认文件名"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="file", data="QUJD", mime_type="application/pdf")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_file",
+                "file_data": "QUJD",
+                "filename": "file.pdf"
+            }]
+        })
+
+    def test_serialize_responses_media_file_id(self):
+        """file 的 file_id 转为 input_file"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="file", file_id="file-f")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{"type": "input_file", "file_id": "file-f"}]
+        })
+
+    def test_serialize_responses_media_file_url(self):
+        """file 的 url 转为 input_file 的 file_url"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="file", url="https://example.com/a.pdf")])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_file",
+                "file_url": "https://example.com/a.pdf"
+            }]
+        })
+
+    def test_serialize_responses_media_options_override(self):
+        """options 直接合并到内容块顶层"""
+        message = Message(role="user", content=None, media_content=[
+            MediaContent(media_type="image", url="https://example.com/a.png",
+                         options={"detail": "high"})])
+        self.assertEqual(self.format_strategy.serialize_message(message), {
+            "role": "user",
+            "content": [{
+                "type": "input_image",
+                "image_url": "https://example.com/a.png",
+                "detail": "high"
+            }]
         })
 
     def test_parse_batch_response_output_items(self):
@@ -1172,23 +1545,7 @@ class TestResolveModel(unittest.TestCase):
         with self.assertRaises(LLMNoAvailableModelError):
             manager.resolve_model('deepseek')
 
-    def test_rank_by_model_rotates_models(self):
-        """rank_by_model 决定 model_rank 旋转模型层还是提供商列表"""
-        config = make_test_config()
-        config['model_tag']['combo'] = ['deepseek', 'model-a']
-        manager = LLMProviderManager(config)
-        queue_map = {'provider-1': 1, 'provider-2': 2, 'model-a': 0}
-        with mock.patch.object(manager, 'get_queue_length',
-                               side_effect=lambda n: queue_map.get(n, 0)):
-            by_provider = manager.resolve_model(
-                'combo', context_id='test-ctx', model_rank=1)
-            by_model = manager.resolve_model(
-                'combo', context_id='test-ctx', model_rank=1,
-                rank_by_model=True)
-        self.assertEqual(_names(by_provider),
-                         ['provider-2', 'model-a', 'provider-1'])
-        self.assertEqual(_names(by_model),
-                         ['model-a', 'provider-1', 'provider-2'])
+
 
 
 class TestListModels(unittest.TestCase):
@@ -1637,31 +1994,46 @@ class TestGlobalRankModelLayer(unittest.TestCase):
                 tags, context_id='test-ctx', **kwargs))
 
     def test_no_suffix_default_unchanged(self):
-        """无 :N 后缀时行为不变，model_rank 仅旋转提供商列表"""
+        """无 :N 后缀时默认候选顺序不变"""
         self.assertEqual(self._resolve('combo'),
                          ['provider-1', 'provider-2', 'model-a'])
         self.assertEqual(self._resolve('combo', model_rank=1),
-                         ['provider-2', 'model-a', 'provider-1'])
+                         ['model-a', 'provider-1', 'provider-2'])
 
     def test_global_rank_rotates_model_layer(self):
         """:N 按模型层旋转后再展开提供商"""
         self.assertEqual(self._resolve('combo:2'),
                          ['model-a', 'provider-1', 'provider-2'])
 
-    def test_global_rank_ignores_rank_by_model(self):
-        """:N 的旋转结果不受 rank_by_model 影响"""
-        self.assertEqual(
-            self._resolve('combo:2'),
-            self._resolve('combo:2', rank_by_model=True))
+    def test_model_rank_rotates_model_layer(self):
+        """model_rank 按逻辑模型层旋转"""
+        self.assertEqual(self._resolve('combo', model_rank=1),
+                         ['model-a', 'provider-1', 'provider-2'])
 
-    def test_rank_by_model_true_stacks_model_rank(self):
-        """rank_by_model=True 时 model_rank 与 :N 在模型层叠加"""
+    def test_provider_rank_rotates_provider_list(self):
+        """provider_rank 按展开后的提供商列表旋转"""
+        self.assertEqual(self._resolve('combo', provider_rank=1),
+                         ['provider-2', 'model-a', 'provider-1'])
+
+    def test_model_and_provider_rank_combine(self):
+        """model_rank 与 provider_rank 同时非 0 时先模型层后提供商层"""
         self.assertEqual(
-            self._resolve('combo:2', model_rank=1, rank_by_model=True),
+            self._resolve('combo', model_rank=1, provider_rank=1),
             ['provider-1', 'provider-2', 'model-a'])
 
-    def test_rank_by_model_false_rank_only_providers(self):
-        """rank_by_model=False 时 model_rank 仅旋转展开后的提供商列表"""
+    def test_provider_rank_wraps_around(self):
+        """provider_rank 超过提供商数时按周期取模回绕"""
+        self.assertEqual(self._resolve('combo', provider_rank=3),
+                         ['provider-1', 'provider-2', 'model-a'])
+
+    def test_global_rank_with_provider_rank(self):
+        """:N 与 provider_rank 分别作用于模型层与提供商层"""
+        self.assertEqual(
+            self._resolve('combo:2', provider_rank=1),
+            ['provider-1', 'provider-2', 'model-a'])
+
+    def test_model_rank_stacks_with_global_rank(self):
+        """model_rank 与 :N 在模型层叠加"""
         self.assertEqual(
             self._resolve('combo:2', model_rank=1),
             ['provider-1', 'provider-2', 'model-a'])

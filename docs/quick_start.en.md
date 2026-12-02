@@ -115,8 +115,8 @@ class LLMModuleRequest(typing.NamedTuple):
     module_name: str                    # Module name
     template_params: Dict[str, Any]     # Template parameters
     model_name: Optional[str] = None  # [api] config name, model_provider logical name, model_tag name, or comma-separated tag combination, overriding the module default
-    model_rank: int = 0   # Candidate offset; its rotation target is determined by rank_by_model; increment it in user code retries to switch to the next candidate
-    rank_by_model: bool = False  # True rotates model_rank together with :N at the model layer before expanding providers; False only rotates the expanded provider list
+    model_rank: int = 0   # Logical-model-layer candidate offset, accumulated with :N; increment it in user code retries to switch to the next model
+    provider_rank: int = 0  # Candidate offset within the expanded provider list; when both model_rank and provider_rank are non-zero, the model layer rotates first, then the provider layer
     context_messages: List[Message] = []  # Context messages
     media_content: Optional[List[MediaContent]] = None  # Multimedia content
 
@@ -664,7 +664,7 @@ class LLMClient(abc.ABC):
     
     async def list_models(self, tag: Optional[str] = None) -> List[ModelInfo]: ... # List available models
     # Resolve actual candidate providers and their scores
-    async def resolve_model(self, tags: str, messages: Optional[List[Message]] = None, context_id: Optional[str] = None, model_rank: int = 0, rank_by_model: bool = False) -> List[Tuple[str, float]]: ...
+    async def resolve_model(self, tags: str, messages: Optional[List[Message]] = None, context_id: Optional[str] = None, model_rank: int = 0, provider_rank: int = 0) -> List[Tuple[str, float]]: ...
 ```
 
 #### 4.2.2 Local Client
@@ -759,7 +759,7 @@ class LLMProviderManager:
     async def cancel_all_requests(self, client_id: str, context_id: Optional[str] = None): ...
 
     # Resolve candidate providers and their scores
-    def resolve_model(self, tags: str, messages: Optional[List[Message]] = None, context_id: str = '', model_rank: int = 0, rank_by_model: bool = False) -> List[Tuple[str, float]]: ...
+    def resolve_model(self, tags: str, messages: Optional[List[Message]] = None, context_id: str = '', model_rank: int = 0, provider_rank: int = 0) -> List[Tuple[str, float]]: ...
     def list_models(self, tag: Optional[str] = None) -> List[ModelInfo]: ... # List available models
 ```
 
@@ -780,8 +780,8 @@ When using, `model_name` (or `_model_name` in module calls) can specify:
 To support retries and diversity:
 
 - A trailing `:N` means starting from the Nth candidate, moving preceding candidates to the end. E.g. `"fast:3"`.
-- `model_rank` is used for in-program retries. When encountering a retriable error, increment `model_rank` and retry to switch to the next candidate; it wraps after exceeding the candidate count.
-- With `rank_by_model=True`, `model_rank` switches candidates at the model level, selecting different models, suitable for improving output diversity; default `False` rotates `model_rank` only within the expanded provider list, more suitable for failover among multiple providers of the same model.
+- `model_rank` is used for in-program retries at the logical-model layer and is accumulated with `:N`. When encountering a retriable error, increment it to switch to the next model; it wraps after exceeding the candidate model count.
+- `provider_rank` switches candidates within the expanded provider list, suitable for failover among multiple providers of the same model; when both are non-zero, the model layer rotates first, then the provider layer.
 
 #### 5.3.1 Configuration Example
 
@@ -822,6 +822,16 @@ for model_rank in range(3):
         break
     except LLMRetriableError:
         continue
+
+# Fail over among provider endpoints of the same logical model
+request = LLMModuleRequest(
+    module_name="translator",
+    template_params={"text": "Hello"},
+    model_name="fast",
+    provider_rank=provider_rank,
+)
+result = await app.call(request)
+result.raise_for_status()
 ```
 
 #### 5.3.3 Application Scenarios
@@ -829,7 +839,7 @@ for model_rank in range(3):
 - **Failover**: Configure multiple provider endpoints for the same model; if one endpoint fails, switch candidate to continue request.
 - **Cost and effect balance**: Use `model_tag` to distinguish low-cost, fast, code, text-editing, multimodal scenarios; business code only uses tags.
 - **Combined filtering**: Use combined tags like `"code,multimodal"` to satisfy multiple conditions simultaneously.
-- **Output diversity**: Set `rank_by_model=True` and adjust `model_rank` to let retries fall on different models.
+- **Output diversity**: Adjust `model_rank` to let retries fall on different logical models.
 - **Manual adjustment**: Use `:N` to start from the specified candidate, suitable for scenarios requiring diversity.
 
 ## 6. Utility Tools

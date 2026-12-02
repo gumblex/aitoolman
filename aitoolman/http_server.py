@@ -16,7 +16,7 @@ import secrets
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 import msgspec
 import zmq
@@ -237,13 +237,114 @@ _RESERVED_BODY_KEYS = frozenset({"model", "messages", "stream", "tools"})
 _OK_FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter"})
 
 
+_AUDIO_FORMAT_MIME = {
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "aac": "audio/aac",
+    "m4a": "audio/mp4",
+}
+
+
+def _extract_url(value: Any) -> Optional[str]:
+    """从字符串或 {"url": ...} 结构中取出 URL。"""
+    if isinstance(value, str):
+        return value or None
+    if isinstance(value, dict):
+        url = value.get("url")
+        return url if isinstance(url, str) and url else None
+    return None
+
+
+def _collect_options(
+    part: Dict[str, Any], consumed: Set[str]
+) -> Optional[Dict[str, Any]]:
+    """收集除已消费键之外的其他键作为 MediaContent.options。"""
+    options = {key: value for key, value in part.items() if key not in consumed}
+    return options or None
+
+
+def _parse_media_part(part: Dict[str, Any]) -> Optional[MediaContent]:
+    """将单个媒体 part 转为 MediaContent，无法识别时返回 None。"""
+    part_type = part.get("type")
+    consumed: Set[str] = {"type"}
+    url = file_id = data = mime_type = filename = None
+
+    if part_type in ("image_url", "video_url", "file_url"):
+        consumed.add(part_type)
+        url = _extract_url(part.get(part_type))
+        media_type = part_type[: -len("_url")]
+    elif part_type in ("input_image", "input_video"):
+        key = part_type[len("input_"):] + "_url"
+        consumed |= {key, "file_id"}
+        url = _extract_url(part.get(key))
+        file_id = part.get("file_id")
+        media_type = part_type[len("input_"):]
+    elif part_type == "input_file":
+        consumed |= {"file_data", "file_id", "file_url", "filename"}
+        data = part.get("file_data")
+        file_id = part.get("file_id")
+        url = part.get("file_url")
+        filename = part.get("filename")
+        media_type = "file"
+    elif part_type == "file":
+        consumed.add("file")
+        inner = part.get("file")
+        if not isinstance(inner, dict):
+            return None
+        data = inner.get("file_data")
+        file_id = inner.get("file_id")
+        url = inner.get("file_url")
+        filename = inner.get("filename")
+        media_type = "file"
+    elif part_type == "input_audio":
+        consumed.add("input_audio")
+        inner = part.get("input_audio")
+        if not isinstance(inner, dict):
+            return None
+        data = inner.get("data")
+        mime_type = _AUDIO_FORMAT_MIME.get(inner.get("format"))
+        media_type = "audio"
+    else:
+        return None
+
+    if not any((url, file_id, data, filename)):
+        return None
+
+    if media_type == "file" and data:
+        mime_type = (
+            (util.get_mime_type(filename) or "application/octet-stream")
+            if filename else "application/octet-stream"
+        )
+
+    return MediaContent(
+        media_type=media_type,
+        data=data,
+        mime_type=mime_type,
+        file_id=file_id,
+        filename=filename,
+        url=url,
+        options=_collect_options(part, consumed),
+    )
+
+
+def _parse_content_part(part: Dict[str, Any]):
+    """解析单个 content part，返回 ("text", 文本) 或 ("media", MediaContent)。"""
+    part_type = part.get("type")
+    if part_type in ("text", "input_text"):
+        return ("text", str(part.get("text") or ""))
+    media = _parse_media_part(part)
+    if media is None:
+        return None
+    return ("media", media)
+
+
 def parse_openai_messages(raw_messages: List[Any]) -> List[Message]:
     """将 OpenAI messages 数组转换为 aitoolman Message 列表。
 
     - content 为字符串：直接构造；role=tool 且带 tool_call_id 时构造对应字段
-    - content 为数组：text part 拼接为文本、image_url part 转为
-      MediaContent(image, url=...)；含未知 part 类型时整条消息以 raw_value
-      原样透传
+    - content 为数组：text/input_text 拼接为文本，image/video/audio/file
+      part 转为 MediaContent，part 中未消费的键放入 options；含未知 part
+      类型时整条消息以 raw_value 原样透传
     - assistant 消息带 tool_calls：以 raw_value 原样透传
     - 其余形态（content 缺失等）：以 raw_value 原样透传
 
@@ -277,20 +378,15 @@ def parse_openai_messages(raw_messages: List[Any]) -> List[Message]:
                 if not isinstance(part, dict):
                     has_unknown = True
                     break
-                part_type = part.get("type")
-                if part_type == "text":
-                    texts.append(str(part.get("text") or ""))
-                elif part_type == "image_url":
-                    image_url = part.get("image_url")
-                    url = (image_url.get("url")
-                           if isinstance(image_url, dict) else None)
-                    if not url:
-                        has_unknown = True
-                        break
-                    media.append(MediaContent(media_type="image", url=url))
-                else:
+                parsed = _parse_content_part(part)
+                if parsed is None:
                     has_unknown = True
                     break
+                kind, value = parsed
+                if kind == "text":
+                    texts.append(value)
+                else:
+                    media.append(value)
             if has_unknown:
                 result.append(Message(raw_value=raw))
             else:

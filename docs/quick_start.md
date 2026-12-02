@@ -115,8 +115,8 @@ class LLMModuleRequest(typing.NamedTuple):
     module_name: str                    # 模块名称
     template_params: Dict[str, Any]     # 模板参数
     model_name: Optional[str] = None  # 可指定 [api] 配置名、model_provider 逻辑模型名、model_tag 标签名或标签组合，覆盖模块默认配置
-    model_rank: int = 0   # 候选偏移量，旋转对象由 rank_by_model 决定；用户代码重试时可递增以切换下一个候选
-    rank_by_model: bool = False  # True 时 model_rank 与 :N 在模型层叠加旋转后再展开提供商；False 时仅旋转展开后的提供商列表
+    model_rank: int = 0   # 逻辑模型层候选偏移量，与 :N 叠加；用户代码重试时可递增以切换下一个模型
+    provider_rank: int = 0  # 展开后提供商列表的候选偏移量；与 model_rank 同时非 0 时先旋转模型层再旋转提供商层
     context_messages: List[Message] = []  # 上下文消息
     media_content: Optional[List[MediaContent]] = None  # 多媒体内容
 
@@ -669,7 +669,7 @@ class LLMClient(abc.ABC):
     
     async def list_models(self, tag: Optional[str] = None) -> List[ModelInfo]: ... # 列出可用模型
     # 解析实际候选提供商及其评分
-    async def resolve_model(self, tags: str, messages: Optional[List[Message]] = None, context_id: Optional[str] = None, model_rank: int = 0, rank_by_model: bool = False) -> List[Tuple[str, float]]: ...
+    async def resolve_model(self, tags: str, messages: Optional[List[Message]] = None, context_id: Optional[str] = None, model_rank: int = 0, provider_rank: int = 0) -> List[Tuple[str, float]]: ...
 ```
 
 #### 4.2.2 本地客户端
@@ -764,7 +764,7 @@ class LLMProviderManager:
     async def cancel_all_requests(self, client_id: str, context_id: Optional[str] = None): ...
 
     # 解析候选提供商及其评分
-    def resolve_model(self, tags: str, messages: Optional[List[Message]] = None, context_id: str = '', model_rank: int = 0, rank_by_model: bool = False) -> List[Tuple[str, float]]: ...
+    def resolve_model(self, tags: str, messages: Optional[List[Message]] = None, context_id: str = '', model_rank: int = 0, provider_rank: int = 0) -> List[Tuple[str, float]]: ...
     def list_models(self, tag: Optional[str] = None) -> List[ModelInfo]: ... # 列出可用模型
 ```
 
@@ -785,8 +785,8 @@ class LLMProviderManager:
 为支持重试和多样性：
 
 - 整串末尾可加 `:N`，表示从第 N 个候选开始使用，前面的候选移到队尾。例如 `"fast:3"`。
-- `model_rank` 用于程序内重试。遇到可重试错误时，将 `model_rank + 1` 后重试，即可切换到下一个候选；超过候选数后循环。
-- `rank_by_model=True` 时，`model_rank` 按模型切换候选，会选到不同模型，适合提高输出多样性；默认 `False` 时，`model_rank` 在展开后的提供商列表中切换，更适合同一模型多提供商之间的故障切换。
+- `model_rank` 用于逻辑模型层的程序内重试，与 `:N` 叠加。遇到可重试错误时，将 `model_rank + 1` 后重试，即可切换到下一个模型；超过候选模型数后循环。
+- `provider_rank` 用于在展开后的提供商列表内切换候选，适合同一模型多提供商之间的故障切换；`model_rank` 与 `provider_rank` 同时非 0 时，先在模型层旋转，再在提供商层旋转。
 
 #### 5.3.1 配置示例
 
@@ -827,6 +827,16 @@ for model_rank in range(3):
         break
     except LLMRetriableError:
         continue
+
+# 在同一逻辑模型的多提供商端点间故障切换
+request = LLMModuleRequest(
+    module_name="translator",
+    template_params={"text": "Hello"},
+    model_name="fast",
+    provider_rank=provider_rank,
+)
+result = await app.call(request)
+result.raise_for_status()
 ```
 
 #### 5.3.3 应用场景
@@ -834,7 +844,7 @@ for model_rank in range(3):
 - **故障切换**：同一模型配置多个提供商端点，某个端点失败时可切换候选继续请求。
 - **成本与效果平衡**：用 `model_tag` 区分低成本、快速、代码、文本编辑、多模态等场景，业务代码只使用标签。
 - **组合筛选**：使用 `"code,multimodal"` 这类组合标签同时满足多个条件。
-- **输出多样性**：设置 `rank_by_model=True` 并调整 `model_rank`，让重试落到不同模型。
+- **输出多样性**：调整 `model_rank`，让重试落到不同逻辑模型。
 - **手动调整**：使用 `:N` 从指定候选开始，适合需要保证多样性的场景。
 
 ## 6. 实用工具

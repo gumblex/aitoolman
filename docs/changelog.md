@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0
+### 新增
+- `resolve_model` 新增 `provider_rank` 参数，`LLMModuleRequest` 新增 `provider_rank` 字段
+- `MediaContent` 新增 `file_id` 字段，支持引用已上传的文件；`media_type` 取值扩展为 `image` / `video` / `audio` / `file`，`load_from_path` 按 MIME 一级前缀自动映射
+- OpenAI Chat Completions、OpenAI Responses 与 Anthropic 协议支持 audio/file 多模态输入
+- OpenAI Responses 协议支持视频输入，修正原先按图片发送的行为
+- CLI `-M` 支持音频与文档文件
+
+### 修改
+- 移除 `rank_by_model`，其参数位置改为 `provider_rank`：`model_rank` 固定作用于逻辑模型层（与 `:N` 累加），`provider_rank` 作用于展开后的提供商列表
+
 ## 0.10.0
 ### 新增
 - 新增 api type = "responses" (OpenAI Responses) 支持

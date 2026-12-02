@@ -347,14 +347,14 @@ class LLMZmqClient(LLMClient):
             messages: Optional[List[Message]] = None,
             context_id: Optional[str] = None,
             model_rank: int = 0,
-            rank_by_model: bool = False
+            provider_rank: int = 0
     ) -> List[Tuple[str, float]]:
         """异步解析模型"""
         kwargs = {
             'tags': tags,
             'context_id': context_id or self.client_id,
             'model_rank': model_rank,
-            'rank_by_model': rank_by_model
+            'provider_rank': provider_rank
         }
         if messages is not None:
             kwargs['messages'] = [m.to_dict() for m in messages]
@@ -410,30 +410,7 @@ class LLMMonitor:
         client_id = data.get('client_id', '')
         context_id = data.get('context_id', '')
         short_request_id = data['request_id'][-4:]
-        model_name = data.get('model_name', '')
-        stream = data.get('stream', False)
-        start_time = data.get('start_time')
-        queue_time = data.get('queue_time') or 0
-        time_to_first_token = data.get('time_to_first_token') or 0
-        total_response_time = data.get('total_response_time') or 0
-        finish_reason = data.get('finish_reason', 'unknown')
-        prompt_tokens = data.get('prompt_tokens') or 0
-        cached_tokens = data.get('cached_tokens')
-        completion_tokens = data.get('completion_tokens') or 0
-
-        # 1. 一行总结
-        summary = [f"{short_request_id} [LLM] Client: {client_id}/{context_id}", "Model: " + model_name]
-        if stream:
-            summary.append("Stream")
-        if start_time:
-            summary.append("Start: " + datetime.datetime.fromtimestamp(start_time).strftime('%H:%M:%S'))
-        summary.append("Times: Queue=%.1fs, TTFT=%.1fs, Total=%ds" % (queue_time, time_to_first_token, total_response_time))
-        if cached_tokens:
-            summary.append("Tokens: %d(%d)/%d" % (prompt_tokens, cached_tokens, completion_tokens))
-        else:
-            summary.append("Tokens: %d/%d" % (prompt_tokens, completion_tokens))
-        summary.append("Finish: " + finish_reason)
-        logger.info(', '.join(summary))
+        context_line = []
 
         if self.verbose:
             separator = '=' * 20
@@ -455,6 +432,16 @@ class LLMMonitor:
             if request_messages:
                 last_msg = request_messages[-1]
                 role = last_msg.get('role', 'unknown')
+                counts = {'image': 0, 'video': 0, 'audio': 0, 'file': 0}
+                for msg in request_messages:
+                    for media in msg.get('media_content') or []:
+                        media_type = media.get('media_type')
+                        if media_type in counts:
+                            counts[media_type] += 1
+                context_line.append('%d message' % len(request_messages))
+                for media_type in ('image', 'video', 'audio', 'file'):
+                    if counts[media_type]:
+                        context_line.append('%d %s' % (counts[media_type], media_type))
                 logger.info("%s  [Request] role=%s %s\n%s",
                             short_request_id, role, separator, last_msg.get('content', ''))
                 logger.info("%s  [/Request] %s", short_request_id, separator)
@@ -481,6 +468,33 @@ class LLMMonitor:
             if response_text:
                 logger.info("%s  [Response] %s\n%s", short_request_id, separator, response_text)
                 logger.info("%s  [/Response] %s", short_request_id, separator)
+
+        model_name = data.get('model_name', '')
+        stream = data.get('stream', False)
+        start_time = data.get('start_time')
+        queue_time = data.get('queue_time') or 0
+        time_to_first_token = data.get('time_to_first_token') or 0
+        total_response_time = data.get('total_response_time') or 0
+        finish_reason = data.get('finish_reason', 'unknown')
+        prompt_tokens = data.get('prompt_tokens') or 0
+        cached_tokens = data.get('cached_tokens')
+        completion_tokens = data.get('completion_tokens') or 0
+
+        # 一行总结
+        summary = [f"{short_request_id} [LLM] Client: {client_id}/{context_id}", "Model: " + model_name]
+        if stream:
+            summary.append("Stream")
+        if context_line:
+            summary.append("Context: " + ', '.join(context_line))
+        if start_time:
+            summary.append("Start: " + datetime.datetime.fromtimestamp(start_time).strftime('%H:%M:%S'))
+        summary.append("Times: Queue=%.1fs, TTFT=%.1fs, Total=%ds" % (queue_time, time_to_first_token, total_response_time))
+        if cached_tokens:
+            summary.append("Tokens: %d(%d)/%d" % (prompt_tokens, cached_tokens, completion_tokens))
+        else:
+            summary.append("Tokens: %d/%d" % (prompt_tokens, completion_tokens))
+        summary.append("Finish: " + finish_reason)
+        logger.info(', '.join(summary))
 
     def on_audit_event(self, data: Dict[str, Any]):
         """处理审计事件消息"""
@@ -518,6 +532,8 @@ class LLMMonitor:
                     logger.info(f"Monitor ZMQ error: {e}")
             except Exception as e:
                 logger.info(f"Monitor error: {e}")
+            except KeyboardInterrupt:
+                break
 
     def stop(self):
         """停止监听"""

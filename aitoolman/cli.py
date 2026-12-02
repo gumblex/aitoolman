@@ -60,7 +60,7 @@ def subparser_client(subparsers):
     )
     subp.add_argument(
         '-M', '--media', nargs='*', type=str,
-        help='Path to media files (images/videos), e.g., -M img1.jpg img2.mp4'
+        help='Path to media files (image / video / audio / file), e.g., -M img1.jpg audio.mp3 doc.pdf'
     )
 
     # Request Options
@@ -157,7 +157,7 @@ python3 -m aitoolman code-edit -i input.py -o output.py --zmq-endpoint tcp://loc
     )
     subp.add_argument(
         '-M', '--media', nargs='*', type=str,
-        help='Image/video file paths (for multimodal models)'
+        help='Media file paths (image / video / audio / file, for multimodal models)'
     )
     subp.add_argument(
         '-L', '--size-limit', type=int, default=204800,

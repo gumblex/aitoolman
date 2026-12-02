@@ -1,5 +1,6 @@
 """LLM提供商格式策略公共模块：抽象基类、公共辅助函数与统一映射表"""
 import abc
+import mimetypes
 import typing
 from typing import Optional, Dict, List, Any
 
@@ -61,6 +62,45 @@ def serialize_tool_parameters(param_configs: Dict[str, Dict[str, Any]]) -> Dict[
         if param_info.get("required"):
             parameters["required"].append(param_name)
     return parameters
+
+
+def guess_audio_format(mime_type: Optional[str], filename: Optional[str] = None) -> str:
+    """根据 MIME 类型或文件名推导音频格式，无法推导时抛出 ValueError"""
+    format_by_mime = {
+        'audio/mpeg': 'mp3',
+        'audio/mp3': 'mp3',
+        'audio/wav': 'wav',
+        'audio/x-wav': 'wav',
+        'audio/aac': 'aac',
+        'audio/x-aac': 'aac',
+        'audio/mp4': 'm4a',
+        'audio/m4a': 'm4a',
+        'audio/x-m4a': 'm4a',
+    }
+    if mime_type in format_by_mime:
+        return format_by_mime[mime_type]
+
+    format_by_ext = {'mp3': 'mp3', 'wav': 'wav', 'aac': 'aac', 'm4a': 'm4a'}
+    if filename and '.' in filename:
+        ext = filename.rsplit('.', 1)[-1].lower()
+        if ext in format_by_ext:
+            return format_by_ext[ext]
+
+    raise ValueError(
+        "Cannot infer audio format (mime_type=%r, filename=%r); "
+        "use raw_value to build the request body" % (mime_type, filename)
+    )
+
+
+def guess_filename(mime_type: Optional[str]) -> str:
+    """根据 MIME 类型推导默认文件名，无法推导扩展名时抛出 ValueError"""
+    ext = mimetypes.guess_extension(mime_type) if mime_type else None
+    if not ext:
+        raise ValueError(
+            "Cannot infer file extension from mime_type=%r; "
+            "use raw_value to build the request body" % (mime_type,)
+        )
+    return 'file' + ext
 
 
 class LLMFormatStrategy(abc.ABC):

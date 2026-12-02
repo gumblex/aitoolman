@@ -1,10 +1,13 @@
 import argparse
 import contextlib
 import io
+import os
+import tempfile
 import unittest
 from unittest import mock
 
 from aitoolman import cli
+from aitoolman.model import MediaContent
 
 
 def _build_parser():
@@ -56,6 +59,42 @@ class TestSingleModelOption(unittest.TestCase):
         args = parser.parse_args(
             ["code-edit", "-c", "config.toml", "-m", "code,fast:2"])
         self.assertEqual(args.model, "code,fast:2")
+
+
+class TestMediaOption(unittest.TestCase):
+    def _parse_with_media(self, subcommand, *media_paths):
+        parser = _build_parser()
+        return parser.parse_args(
+            [subcommand, "-c", "config.toml", "-m", "fast",
+             "-M", *media_paths])
+
+    def _assert_media_types(self, args, expected):
+        self.assertEqual(args.media, [p for p in args.media])
+        media_types = [
+            MediaContent.load_from_path(p).media_type for p in args.media]
+        self.assertEqual(media_types, expected)
+
+    def test_client_media_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audio_path = os.path.join(tmp, "sample.mp3")
+            file_path = os.path.join(tmp, "sample.pdf")
+            for path in (audio_path, file_path):
+                with open(path, "wb") as f:
+                    f.write(b"data")
+            args = self._parse_with_media(
+                "client", audio_path, file_path)
+            self._assert_media_types(args, ["audio", "file"])
+
+    def test_code_edit_media_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audio_path = os.path.join(tmp, "sample.mp3")
+            file_path = os.path.join(tmp, "sample.pdf")
+            for path in (audio_path, file_path):
+                with open(path, "wb") as f:
+                    f.write(b"data")
+            args = self._parse_with_media(
+                "code-edit", audio_path, file_path)
+            self._assert_media_types(args, ["audio", "file"])
 
 
 if __name__ == '__main__':

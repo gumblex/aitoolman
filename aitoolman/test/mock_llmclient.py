@@ -273,7 +273,7 @@ class MockLLMClient(_client.LLMClient):
             messages=None,
             context_id: Optional[str] = None,
             model_rank: int = 0,
-            rank_by_model: bool = False
+            provider_rank: int = 0
     ) -> List[Tuple[str, float]]:
         return [('test_model', 1.0)]
 

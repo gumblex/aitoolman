@@ -1,4 +1,8 @@
+import base64
 import json
+import os
+import shutil
+import tempfile
 import unittest
 
 import msgspec
@@ -7,7 +11,7 @@ from aitoolman.util import (
     calculate_rank_weights, calc_message_length, estimate_text_token,
     decode_json, encode_message, MessageLength
 )
-from aitoolman.model import Message
+from aitoolman.model import MediaContent, Message
 
 
 class TestCalculateRankWeights(unittest.TestCase):
@@ -91,21 +95,108 @@ class TestCalcMessageLengthAndEstimateTextToken(unittest.TestCase):
         self.assertEqual(result, 7)
 
     def test_multimedia_token_estimation(self):
-        """包含图片和视频的Token估算"""
+        """包含图片、视频、音频和文件的Token估算"""
         length = MessageLength(
             text_bytes=10,
             message_num=1,
             fragment_num=2,
             image_num=2,
-            video_num=1
+            video_num=1,
+            audio_num=1,
+            file_num=1
         )
         # text: ceil(10/4)=3
         # special: 1+2=3
         # image: 2 * 1300 = 2600
         # video: 1 * 50000 = 50000
-        # total = 3 + 3 + 2600 + 50000 = 52606
+        # audio: 1 * 1600 = 1600
+        # file: 1 * 8000 = 8000
+        # total = 3 + 3 + 2600 + 50000 + 1600 + 8000 = 62206
         result = estimate_text_token(length, 4.0, 1300, 50000)
-        self.assertEqual(result, 52606)
+        self.assertEqual(result, 62206)
+
+    def test_audio_file_message_length(self):
+        """音频与文件消息的计数与Token估算"""
+        messages = [Message(
+            role="user",
+            content="hi",
+            media_content=[
+                MediaContent(media_type="audio", data=b"a", mime_type="audio/mpeg"),
+                MediaContent(media_type="file", data=b"f", mime_type="application/pdf"),
+            ]
+        )]
+        length = calc_message_length(messages)
+        self.assertEqual(length.audio_num, 1)
+        self.assertEqual(length.file_num, 1)
+        self.assertEqual(length.image_num, 0)
+        self.assertEqual(length.video_num, 0)
+        # text: ceil(6/4)=2, special: 1+2=3, audio 1600, file 8000 => 9605
+        self.assertEqual(estimate_text_token(length), 9605)
+
+    def test_custom_media_token_constants(self):
+        """自定义音频与文件估算常数"""
+        length = MessageLength(
+            text_bytes=0,
+            message_num=0,
+            fragment_num=0,
+            image_num=0,
+            video_num=0,
+            audio_num=1,
+            file_num=1
+        )
+        result = estimate_text_token(length, token_per_audio=100, token_per_file=200)
+        self.assertEqual(result, 300)
+
+
+class TestMediaContent(unittest.TestCase):
+    def test_fields_order(self):
+        """MediaContent 字段顺序"""
+        self.assertEqual(
+            MediaContent._fields,
+            ('media_type', 'raw_value', 'data', 'mime_type',
+             'file_id', 'filename', 'url', 'options')
+        )
+
+    def test_to_dict_from_dict_with_file_id(self):
+        """含 file_id 的序列化往返"""
+        media = MediaContent(
+            media_type='file',
+            data=b'hello',
+            mime_type='application/pdf',
+            file_id='file-123'
+        )
+        d = media.to_dict()
+        self.assertEqual(d['file_id'], 'file-123')
+        self.assertEqual(d['data'], base64.b64encode(b'hello').decode('utf-8'))
+        self.assertEqual(MediaContent.from_dict(d), media)
+
+    def test_from_dict_without_file_id(self):
+        """旧字典（无 file_id）反序列化兼容"""
+        media = MediaContent.from_dict({
+            'media_type': 'image',
+            'url': 'https://example.com/a.png'
+        })
+        self.assertIsNone(media.file_id)
+
+    def test_load_from_path_mapping(self):
+        """按 MIME 一级前缀映射 media_type，未知类型归为 file"""
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir)
+        cases = {
+            'a.png': 'image',
+            'a.mp4': 'video',
+            'a.mp3': 'audio',
+            'a.wav': 'audio',
+            'a.pdf': 'file',
+            'a.docx': 'file',
+            'a.txt': 'file',
+            'a.unknownxyz': 'file',
+        }
+        for name, media_type in cases.items():
+            path = os.path.join(tmpdir, name)
+            with open(path, 'wb') as f:
+                f.write(b'data')
+            self.assertEqual(MediaContent.load_from_path(path).media_type, media_type, name)
 
 
 class TestDecodeJsonEncodeMessage(unittest.TestCase):
@@ -143,9 +234,9 @@ class TestDecodeJsonEncodeMessage(unittest.TestCase):
     def test_encode_message_named_tuple_to_array(self):
         """NamedTuple 编码为 JSON 数组"""
         length = MessageLength(text_bytes=1, message_num=2, fragment_num=3,
-                               image_num=4, video_num=5)
+                               image_num=4, video_num=5, audio_num=6, file_num=7)
         result = encode_message(length)
-        self.assertEqual(json.loads(result), [1, 2, 3, 4, 5])
+        self.assertEqual(json.loads(result), [1, 2, 3, 4, 5, 6, 7])
 
     def test_encode_message_non_ascii_utf8(self):
         """非 ASCII 字符按 UTF-8 编码（不做转义）"""

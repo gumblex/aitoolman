@@ -1,4 +1,5 @@
 """Anthropic Messages 格式策略实现与对应 msgspec 结构定义"""
+import base64
 import json
 import logging
 from typing import Optional, Dict, List, Any
@@ -8,7 +9,7 @@ import msgspec
 from .. import postprocess
 from .. import sse
 from .. import util
-from ..model import FinishReason, Message, ToolCall
+from ..model import FinishReason, MediaContent, Message, ToolCall
 from .common import (
     LLMFormatStrategy,
     ProviderStreamEvent,
@@ -65,6 +66,78 @@ class AnthropicStreamEvent(msgspec.Struct):
 
 
 ANTHROPIC_KNOWN_FIELDS = ('type', 'index', 'message', 'content_block', 'delta', 'usage')
+
+
+def _serialize_anthropic_source(media: MediaContent,
+                                default_media_type: str = "image/jpeg") -> Dict[str, Any]:
+    """按来源字段构造 Anthropic image/video 的 source"""
+    if media.file_id:
+        return {"type": "file", "file_id": media.file_id}
+    if media.url:
+        if media.url.startswith(("http://", "https://")):
+            return {"type": "url", "url": media.url}
+        if media.url.startswith("data:"):
+            data = media.url.split(",", 1)[1] if "," in media.url else media.url
+            mime_type = media.mime_type or default_media_type
+            return {"type": "base64", "media_type": mime_type, "data": data}
+        raise ValueError(
+            "Unsupported media URL; use raw_value to build the request body")
+    if media.data:
+        mime_type = media.mime_type or default_media_type
+        return {"type": "base64", "media_type": mime_type, "data": media.data}
+    if media.filename:
+        mime_type = util.get_mime_type(media.filename)
+        with open(media.filename, "rb") as f:
+            data = base64.b64encode(f.read()).decode("ascii")
+        return {"type": "base64", "media_type": mime_type, "data": data}
+    raise ValueError(
+        "Cannot build Anthropic media source; use raw_value to build the request body")
+
+
+def _serialize_anthropic_document_source(media: MediaContent) -> Dict[str, Any]:
+    """按来源字段构造 Anthropic document 的 source"""
+    if media.file_id:
+        return {"type": "file", "file_id": media.file_id}
+
+    data = media.data
+    mime_type = media.mime_type
+    if media.filename:
+        mime_type = util.get_mime_type(media.filename)
+        with open(media.filename, "rb") as f:
+            data = base64.b64encode(f.read()).decode("ascii")
+
+    if data and mime_type == "application/pdf":
+        return {"type": "base64", "media_type": mime_type, "data": data}
+    if data and mime_type and mime_type.startswith("text/"):
+        text = base64.b64decode(data).decode("utf-8")
+        return {"type": "text", "media_type": mime_type, "data": text}
+    if media.url:
+        return {"type": "url", "url": media.url}
+    raise ValueError(
+        "Cannot build Anthropic document source; use raw_value to build the request body")
+
+
+def serialize_anthropic_media_content(media: MediaContent) -> Dict[str, Any]:
+    """将 MediaContent 转为 Anthropic 协议内容块，options 直接合并到顶层"""
+    if media.raw_value:
+        return media.raw_value
+    if media.media_type == "image":
+        block = {"type": "image", "source": _serialize_anthropic_source(media)}
+    elif media.media_type == "video":
+        block = {"type": "video", "source": _serialize_anthropic_source(media)}
+    elif media.media_type == "file":
+        block = {"type": "document",
+                 "source": _serialize_anthropic_document_source(media)}
+    elif media.media_type == "audio":
+        raise ValueError(
+            "Anthropic has no audio input block; "
+            "use raw_value to build the request body")
+    else:
+        raise ValueError(
+            "Unsupported media_type: %s; "
+            "use raw_value to build the request body" % media.media_type)
+    block.update(media.options or {})
+    return block
 
 
 class AnthropicFormat(LLMFormatStrategy):
@@ -143,34 +216,9 @@ class AnthropicFormat(LLMFormatStrategy):
                 "text": message.content
             })
 
-        # Add image content (base64 data URLs only)
+        # Add media content
         for media in (message.media_content or ()):
-            url = None
-            if media.url:
-                url = media.url
-            elif media.data and media.mime_type:
-                url = util.generate_data_url(
-                    media.data,
-                    media.mime_type
-                )
-            elif media.filename:
-                mime_type = util.get_mime_type(media.filename)
-                with open(media.filename, 'rb') as f:
-                    data = f.read()
-                url = util.generate_data_url(data, mime_type)
-
-            if url and url.startswith("data:"):
-                base64_data = url.split(",", 1)[1] if "," in url else url
-                media_type = media.mime_type or "image/jpeg"
-
-                content_blocks.append({
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": media_type,
-                        "data": base64_data
-                    }
-                })
+            content_blocks.append(serialize_anthropic_media_content(media))
 
         if content_blocks:
             result["content"] = content_blocks

@@ -252,7 +252,7 @@ class LLMProviderManager:
 
     def resolve_model(
             self, input_tags: str, messages: Optional[List[Message]] = None,
-            context_id: str = '', model_rank: int = 0, rank_by_model: bool = False
+            context_id: str = '', model_rank: int = 0, provider_rank: int = 0
     ) -> List[Tuple[str, float]]:
         """解析出最终使用的提供商名及其评分
 
@@ -260,8 +260,8 @@ class LLMProviderManager:
             input_tags: 标签/模型名/逻辑模型名，支持以英文逗号分隔多个标签，末尾可带 :N 全局旋转后缀
             messages: 可选消息列表，用于 Token 数估算过滤
             context_id: 可选上下文 ID，用于稳定随机排序的种子
-            model_rank: 候选偏移量，旋转对象由 rank_by_model 决定
-            rank_by_model: 为 True 时 model_rank 在模型层旋转后再按提供商展开，否则作用于展开后的提供商列表
+            model_rank: 逻辑模型层的候选偏移量，与 :N 全局旋转量累加
+            provider_rank: 提供商列表的候选偏移量，在逻辑模型展开为提供商后旋转
 
         Returns:
             提供商名与模型层评分的列表
@@ -338,25 +338,16 @@ class LLMProviderManager:
             ), reverse=True)
             models = [(m, model_total_weights[m]) for m in best_models]
 
-        # 5. :N 恒定按模型层旋转（不受 rank_by_model 影响）
-        models = _rotate_by_shift(models, global_rank - 1)
+        # 5. :N 与 model_rank 均在逻辑模型层累加后旋转
+        models = _rotate_by_shift(models, global_rank - 1 + model_rank)
 
-        # 6. model_rank 按 rank_by_model 选择旋转对象并展开提供商
-        if rank_by_model:
-            rotated = _rotate_by_shift(models, model_rank)
-            result: List[Tuple[str, float]] = []
-            for model_name, score in rotated:
-                for provider in self._resolve_model_providers(
-                        model_name, messages=messages, context_id=context_id):
-                    result.append((provider, score))
-            return result
-
+        # 6. 展开逻辑模型为提供商列表后，按 provider_rank 旋转提供商层
         expanded: List[Tuple[str, float]] = []
         for model_name, score in models:
             for provider in self._resolve_model_providers(
                     model_name, messages=messages, context_id=context_id):
                 expanded.append((provider, score))
-        return _rotate_by_shift(expanded, model_rank)
+        return _rotate_by_shift(expanded, provider_rank)
 
     def list_models(self, tags: Optional[str] = None) -> List[ModelInfo]:
         """列出匹配的可用模型

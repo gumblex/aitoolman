@@ -1,5 +1,7 @@
 """OpenAI Chat Completions 格式策略实现与对应 msgspec 结构定义"""
+import base64
 import logging
+import os
 from typing import Optional, Dict, List, Any, Union
 
 import msgspec
@@ -7,10 +9,12 @@ import msgspec
 from .. import postprocess
 from .. import sse
 from .. import util
-from ..model import FinishReason, Message, ToolCall
+from ..model import FinishReason, MediaContent, Message, ToolCall
 from .common import (
     LLMFormatStrategy,
     ProviderStreamEvent,
+    guess_audio_format,
+    guess_filename,
     map_finish_reason,
     serialize_tool_parameters,
 )
@@ -42,6 +46,145 @@ class OpenAIChunk(msgspec.Struct):
 
 # 每帧重复携带的标识性字段
 _OVERWRITE_KEYS = ("id", "role")
+
+
+def _media_url(media: MediaContent) -> Optional[str]:
+    """按 url、data、filename 的顺序得到媒体内容的 URL，均不可用时返回 None"""
+    if media.url:
+        return media.url
+    if media.data and media.mime_type:
+        return util.generate_data_url(media.data, media.mime_type)
+    if media.filename:
+        with open(media.filename, 'rb') as f:
+            return util.generate_data_url(f.read(), util.get_mime_type(media.filename))
+    return None
+
+
+def serialize_chat_media_content(media: MediaContent) -> Dict[str, Any]:
+    """将单个多媒体内容转换为 Chat Completions 协议的内容块"""
+    if media.raw_value:
+        return media.raw_value
+    if media.media_type in ("image", "video"):
+        url_type = media.media_type + "_url"
+        if media.file_id:
+            body: Dict[str, Any] = {"file_id": media.file_id}
+        else:
+            url = _media_url(media)
+            if not url:
+                raise ValueError(
+                    "No %s content; use raw_value to build the request body" % media.media_type
+                )
+            body = {"url": url}
+        block: Dict[str, Any] = {"type": url_type, url_type: body}
+    elif media.media_type == "audio":
+        if media.data and media.mime_type:
+            body = {
+                "data": media.data,
+                "format": guess_audio_format(media.mime_type, media.filename),
+            }
+        elif media.file_id:
+            body = {"file_id": media.file_id}
+            if media.mime_type or media.filename:
+                try:
+                    body["format"] = guess_audio_format(media.mime_type, media.filename)
+                except ValueError:
+                    pass
+        else:
+            raise ValueError(
+                "Chat Completions audio content requires data or file_id; "
+                "use raw_value to build the request body"
+            )
+        block = {"type": "input_audio", "input_audio": body}
+    elif media.media_type == "file":
+        if media.data and media.mime_type:
+            if media.filename:
+                filename = os.path.basename(media.filename)
+            else:
+                filename = guess_filename(media.mime_type)
+            body = {"file_data": media.data, "filename": filename}
+        elif media.file_id:
+            body = {"file_id": media.file_id}
+        elif media.filename:
+            with open(media.filename, 'rb') as f:
+                file_data = base64.b64encode(f.read()).decode()
+            body = {"file_data": file_data, "filename": os.path.basename(media.filename)}
+        else:
+            raise ValueError(
+                "Chat Completions file content requires data, file_id or filename; "
+                "use raw_value to build the request body"
+            )
+        block = {"type": "file", "file": body}
+    else:
+        raise ValueError(
+            "Unsupported media_type: %s; use raw_value to build the request body" % media.media_type
+        )
+    block.update(media.options or {})
+    return block
+
+
+def serialize_responses_media_content(media: MediaContent) -> Dict[str, Any]:
+    """将单个多媒体内容转换为 Responses API 协议的输入内容块"""
+    if media.raw_value:
+        return media.raw_value
+    if media.media_type == "image":
+        if media.file_id:
+            block: Dict[str, Any] = {"type": "input_image", "file_id": media.file_id}
+        else:
+            url = _media_url(media)
+            if not url:
+                raise ValueError("No image content; use raw_value to build the request body")
+            block = {"type": "input_image", "image_url": url}
+    elif media.media_type == "video":
+        if media.file_id:
+            block = {"type": "input_video", "file_id": media.file_id}
+        else:
+            url = _media_url(media)
+            if not url:
+                raise ValueError("No video content; use raw_value to build the request body")
+            block = {"type": "input_video", "video_url": url}
+    elif media.media_type == "audio":
+        if media.data and media.mime_type:
+            block = {
+                "type": "input_audio",
+                "input_audio": {
+                    "data": media.data,
+                    "format": guess_audio_format(media.mime_type, media.filename),
+                },
+            }
+        else:
+            raise ValueError(
+                "Responses audio content requires data; use raw_value to build the request body"
+            )
+    elif media.media_type == "file":
+        if media.data and media.mime_type:
+            if media.filename:
+                filename = os.path.basename(media.filename)
+            else:
+                filename = guess_filename(media.mime_type)
+            block = {"type": "input_file", "file_data": media.data, "filename": filename}
+        elif media.file_id:
+            block = {"type": "input_file", "file_id": media.file_id}
+        elif media.filename:
+            with open(media.filename, 'rb') as f:
+                file_data = base64.b64encode(f.read()).decode()
+            block = {
+                "type": "input_file",
+                "file_data": file_data,
+                "filename": os.path.basename(media.filename),
+            }
+        elif media.url:
+            block = {"type": "input_file", "file_url": media.url}
+        else:
+            raise ValueError(
+                "Responses file content requires data, file_id, filename or url; "
+                "use raw_value to build the request body"
+            )
+    else:
+        raise ValueError(
+            "Unsupported media_type: %s; use raw_value to build the request body" % media.media_type
+        )
+    block.update(media.options or {})
+    return block
 
 
 def _accumulate_delta(acc: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
@@ -157,40 +300,7 @@ class OpenAICompatibleFormat(LLMFormatStrategy):
                 })
 
             for media in message.media_content:
-                if media.raw_value:
-                    content_list.append(media.raw_value)
-                else:
-                    # 添加多媒体部分
-                    media_item = {}
-                    # 确定URL或数据
-                    url = None
-                    if media.url:
-                        url = media.url
-                    elif media.data and media.mime_type:
-                        # 生成data URL
-                        url = util.generate_data_url(
-                            media.data,
-                            media.mime_type
-                        )
-                    elif media.filename:
-                        # 从文件读取并生成data URL
-                        mime_type = util.get_mime_type(media.filename)
-                        with open(media.filename, 'rb') as f:
-                            data = f.read()
-                        url = util.generate_data_url(data, mime_type)
-                    if not url:
-                        raise ValueError("No media content")
-
-                    # 根据媒体类型构建不同的结构
-                    if media.media_type in ("image", "video"):
-                        url_type = media.media_type + "_url"
-                        media_item["type"] = url_type
-                        image_url_obj = {"url": url}
-                        if media.options:
-                            image_url_obj.update(media.options)
-                        media_item[url_type] = image_url_obj
-
-                    content_list.append(media_item)
+                content_list.append(serialize_chat_media_content(media))
             result["content"] = content_list
         elif message.content is not None:
             result["content"] = message.content
@@ -446,25 +556,7 @@ class ResponsesFormat(LLMFormatStrategy):
                     "text": message.content
                 })
             for media in message.media_content:
-                if media.raw_value:
-                    content_list.append(media.raw_value)
-                    continue
-                url = None
-                if media.url:
-                    url = media.url
-                elif media.data and media.mime_type:
-                    url = util.generate_data_url(media.data, media.mime_type)
-                elif media.filename:
-                    mime_type = util.get_mime_type(media.filename)
-                    with open(media.filename, 'rb') as f:
-                        data = f.read()
-                    url = util.generate_data_url(data, mime_type)
-                if not url:
-                    raise ValueError("No media content")
-                media_item: Dict[str, Any] = {"type": "input_image", "image_url": url}
-                if media.options:
-                    media_item.update(media.options)
-                content_list.append(media_item)
+                content_list.append(serialize_responses_media_content(media))
             result["content"] = content_list
         elif message.content is not None:
             result["content"] = message.content

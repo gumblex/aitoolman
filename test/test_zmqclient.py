@@ -4,7 +4,7 @@ import unittest
 from aitoolman import util, zmqprotocol
 from aitoolman.channel import ChannelEvent
 from aitoolman.model import LLMApiRequestError, Message, ToolCall
-from aitoolman.zmqclient import LLMZmqClient
+from aitoolman.zmqclient import LLMMonitor, LLMZmqClient
 from aitoolman.zmqprotocol import (
     ResponsePayload, RpcResponsePayload, ErrorResponsePayload, CancelAckPayload,
 )

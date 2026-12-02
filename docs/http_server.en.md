@@ -54,7 +54,7 @@ The request body follows the OpenAI chat/completions format:
 | Field | Type | Description |
 |---|---|---|
 | `model` | String | Required. Supports model names, logical model names, and tags; separate multiple tags with commas and optionally append a global `:N` rotation suffix to the whole string; resolved to the actual model via model routing |
-| `messages` | Array | Required. OpenAI message format, supporting text and `image_url` image content; unrecognized forms are passed through as-is |
+| `messages` | Array | Required. OpenAI message format; the content array supports `text`/`input_text` text, `image_url`/`input_image` images, `video_url`/`input_video` videos, `input_audio` audio, and `file_url`/`input_file`/`file` file content; unrecognized forms are passed through as-is |
 | `stream` | Boolean | Default false. When true, the response is returned as an SSE stream |
 | `tools` | Array | Optional. OpenAI tool format, converted to aitoolman tool configuration |
 | `stream_options` | Object | When `{"include_usage": true}`, a usage chunk is appended at the end of the stream |

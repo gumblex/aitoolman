@@ -86,7 +86,7 @@ class _LLMModule(NamedTuple):
             _media_content: Optional[List[MediaContent]] = None,
             _output_channel: Optional[_channel.ChannelWriter] = None,
             _model_rank: int = 0,
-            _rank_by_model: bool = False,
+            _provider_rank: int = 0,
             _context_id: Optional[str] = None,
             **kwargs
     ) -> LLMModuleResult:
@@ -95,7 +95,7 @@ class _LLMModule(NamedTuple):
             template_params=kwargs,
             model_name=_model_name,
             model_rank=_model_rank,
-            rank_by_model=_rank_by_model,
+            provider_rank=_provider_rank,
             context_messages=_context_messages,
             media_content=_media_content,
             output_channel=_output_channel
@@ -240,7 +240,7 @@ class LLMApplication:
             raise LLMNoAvailableModelError("No model name or tags provided.")
         model_names = await self.client.resolve_model(
             model_tags, messages, context_id=(context_id or self.context_id),
-            model_rank=module_request.model_rank, rank_by_model=module_request.rank_by_model)
+            model_rank=module_request.model_rank, provider_rank=module_request.provider_rank)
         if not model_names:
             raise LLMNoAvailableModelError("No available model resolved.")
         model_name = model_names[0][0]

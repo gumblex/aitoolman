@@ -59,6 +59,17 @@
 * "anthropic" 格式，headers 应有 `"X-Api-Key"`, `"anthropic-version" = "2023-06-01"`；body_options 应有 `max_tokens`
 * "responses" 格式，headers 应有 `Authorization`；body_options 可按提供商文档配置，如 `store`、`reasoning` 等
 
+通过 `file_id` 引用已上传文件时，部分提供商要求额外的请求头（如 Anthropic 的文件相关 beta 头）。模型级 `headers` 会与 `[default].headers` 合并，同名键以模型级为准，可直接在此透传：
+
+```toml
+[api."claude-sonnet"]
+url = "https://api.anthropic.com/v1/messages"
+type = "anthropic"
+model = "claude-sonnet-4"
+headers = { "X-Api-Key" = "sk-xxx", "anthropic-version" = "2023-06-01", "anthropic-beta" = "files-api-2025-04-14" }
+body_options.max_tokens = 4096
+```
+
 
 ### 1.4 [model_tag] / [model_provider] 部分
 模型路由配置分为 `model_provider` 与 `model_tag` 两类：`model_provider` 用于把效果相同的多个提供商组织成一个逻辑模型，主要用于负载均衡和提高可用性；`model_tag` 用于根据成本/效果选择具体模型。
@@ -85,7 +96,7 @@ cheap = ["doubao-seed-2.0-mini", "qwen-flash", "deepseek"]
 列表中模型的权重按位置计算，越靠前权重越高。嵌套列表中的所有模型共享其所在位置的权重；组合标签按综合评分排序。`rank_adjust_ratio` 参数控制排名权重的衰减速率，默认 0.25。
 
 **全局 :N 语法：**
-调用 `resolve_model` 或模块 `model_name` 时，可传入单个字符串，多个标签以英文逗号分隔。整串末尾可附加 `:N` 后缀，用于从第 N 位候选开始，前面的模型移动到队列最后。`:N` 仅操作模型层候选列表；`model_rank` 的旋转对象由 `rank_by_model` 决定：`rank_by_model=True` 时 `model_rank` 与 `:N` 在模型层叠加，`rank_by_model=False`（默认）时 `model_rank` 仅作用于展开后的提供商列表。在用户代码中遇到可重试错误时，可将 `model_rank` 加 1 后重试，切换到下一个候选。后缀非整数、或分隔项无匹配时抛出 `LLMNoAvailableModelError`。
+调用 `resolve_model` 或模块 `model_name` 时，可传入单个字符串，多个标签以英文逗号分隔。整串末尾可附加 `:N` 后缀，用于从第 N 位候选开始，前面的模型移动到队列最后。`:N` 与 `model_rank` 均作用于逻辑模型层，旋转量叠加（`model_rank` 加 1 等价于在整串末尾附加 `:2`）；逻辑模型展开为提供商列表后，由 `provider_rank` 对提供商列表旋转。两者同时非 0 时，先旋转模型层、再旋转提供商层；默认均为 0，即不旋转。在用户代码中遇到可重试错误时，可将 `model_rank` 加 1 切换到下一个模型，或将 `provider_rank` 加 1 在该模型的多个提供商之间切换，然后重试。后缀非整数、或分隔项无匹配时抛出 `LLMNoAvailableModelError`。
 
 
 ### 1.5 [http] 部分

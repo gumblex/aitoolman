@@ -67,7 +67,7 @@ options:
   -m, --model MODEL     Model name/tag to use (separate multiple tags with commas)
   -p, --prompt PROMPT   Path to prompt text file
   -M, --media [MEDIA ...]
-                        Path to media files (images/videos), e.g., -M img1.jpg img2.mp4
+                        Path to media files (image / video / audio / file), e.g., -M img1.jpg audio.mp3 doc.pdf
   -b, --body BODY       JSON string for LLMDirectRequest.options
   --batch               Run in batch mode (stream=False)
   --no-think            Only output stdout channel to standard output (suppress
@@ -104,7 +104,7 @@ options:
                         原始输出内容保存文件名
   -p, --prompt PROMPT   提示词文件路径
   -M, --media [MEDIA ...]
-                        图片/视频文件路径（多模态）
+                        媒体文件路径（图片/视频/音频/文档，多模态）
   -L, --size-limit SIZE_LIMIT
                         文件大小限制（字节），默认 200KB，设为 0 禁用限制
   --batch               批处理模式（不实时显示思考过程）

@@ -141,8 +141,9 @@ class LLMZmqServer:
         except (asyncio.CancelledError, KeyboardInterrupt):
             logger.info("Server shutting down...")
         finally:
-            if self._run_pending_tasks:
-                await asyncio.gather(*self._run_pending_tasks, return_exceptions=True)
+            for task in self._run_pending_tasks:
+                task.cancel()
+            self._run_pending_tasks.clear()
             await self.close()
 
     async def process_message(self, message: List[bytes]):
@@ -436,7 +437,7 @@ class LLMZmqServer:
                     [Message.from_dict(m) for m in kwargs.get('messages')] if kwargs.get('messages') else None,
                     context_id=kwargs.get('context_id', ''),
                     model_rank=kwargs.get('model_rank', 0),
-                    rank_by_model=kwargs.get('rank_by_model', False)
+                    provider_rank=kwargs.get('provider_rank', 0)
                 )
                 result = [[name, score] for name, score in result]
             elif method == 'update_config':

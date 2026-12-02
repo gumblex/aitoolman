@@ -54,7 +54,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `model` | 字符串 | 必填。支持模型名、逻辑模型名、标签，多个标签以英文逗号分隔，整串末尾可带 `:N` 旋转后缀，经模型路由解析为实际模型 |
-| `messages` | 数组 | 必填。OpenAI 消息格式，支持文本与 `image_url` 图片内容；无法识别的形态原样透传 |
+| `messages` | 数组 | 必填。OpenAI 消息格式，content 数组支持 `text`/`input_text` 文本、`image_url`/`input_image` 图片、`video_url`/`input_video` 视频、`input_audio` 音频、`file_url`/`input_file`/`file` 文件内容；无法识别的形态原样透传 |
 | `stream` | 布尔值 | 默认 false。true 时以 SSE 流式返回 |
 | `tools` | 数组 | 可选。OpenAI 工具格式，转换为 aitoolman 工具配置 |
 | `stream_options` | 对象 | `{"include_usage": true}` 时流式末尾附加 usage chunk |

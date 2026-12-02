@@ -107,12 +107,14 @@ class MessageLength(NamedTuple):
     fragment_num: int     # 文本片段数量（有内容的字段数）
     image_num: int        # 图片数量
     video_num: int        # 视频数量
+    audio_num: int        # 音频数量
+    file_num: int         # 文件数量
 
 
 def calc_message_length(messages: 'List[Message]') -> MessageLength:
     """计算消息列表的长度信息
 
-    统计所有消息的文本内容总字节数、消息数量、文本片段数量、图片数量、视频数量
+    统计所有消息的文本内容总字节数、消息数量、文本片段数量及各类媒体数量
 
     Args:
         messages: Message对象列表
@@ -125,6 +127,8 @@ def calc_message_length(messages: 'List[Message]') -> MessageLength:
     fragment_num = 0
     image_num = 0
     video_num = 0
+    audio_num = 0
+    file_num = 0
 
     for msg in messages:
         message_num += 1
@@ -140,13 +144,19 @@ def calc_message_length(messages: 'List[Message]') -> MessageLength:
                     image_num += 1
                 elif media.media_type == "video":
                     video_num += 1
+                elif media.media_type == "audio":
+                    audio_num += 1
+                elif media.media_type == "file":
+                    file_num += 1
 
     return MessageLength(
         text_bytes=total_bytes,
         message_num=message_num,
         fragment_num=fragment_num,
         image_num=image_num,
-        video_num=video_num
+        video_num=video_num,
+        audio_num=audio_num,
+        file_num=file_num
     )
 
 
@@ -154,22 +164,31 @@ def estimate_text_token(
     length: MessageLength,
     bytes_per_token: float = 4.0,
     token_per_image: int = 1300,
-    token_per_video: int = 50000
+    token_per_video: int = 50000,
+    token_per_audio: int = 1600,
+    token_per_file: int = 8000
 ) -> int:
     """基于消息长度信息估算输入Token数
 
-    计算公式：text_bytes / bytes_per_token 向上取整 + (message_num + fragment_num) + image_num * token_per_image + video_num * token_per_video
+    计算公式：text_bytes / bytes_per_token 向上取整 + (message_num + fragment_num) + image_num * token_per_image + video_num * token_per_video + audio_num * token_per_audio + file_num * token_per_file
 
     Args:
         length: 消息长度统计信息
         bytes_per_token: 单Token对应的UTF-8字节数估算值
         token_per_image: 单张图片估算Token数
         token_per_video: 单个视频估算Token数
+        token_per_audio: 单个音频估算Token数
+        token_per_file: 单个文件估算Token数
 
     Returns:
         估算的Token数
     """
     text_tokens = math.ceil(length.text_bytes / bytes_per_token)
     special_tokens = length.message_num + length.fragment_num
-    media_tokens = length.image_num * token_per_image + length.video_num * token_per_video
+    media_tokens = (
+        length.image_num * token_per_image
+        + length.video_num * token_per_video
+        + length.audio_num * token_per_audio
+        + length.file_num * token_per_file
+    )
     return text_tokens + special_tokens + media_tokens

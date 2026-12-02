@@ -73,7 +73,7 @@ class LLMUnknownError(LLMError):
 
 class MediaContent(typing.NamedTuple):
     """多媒体内容"""
-    # image/video
+    # image/video/audio/file
     media_type: str
     # 按以下优先顺序
     # 1. raw_value
@@ -81,9 +81,11 @@ class MediaContent(typing.NamedTuple):
     # 2. data+mime_type
     data: Optional[bytes] = None
     mime_type: Optional[str] = None
-    # 3. filename
+    # 3. file_id
+    file_id: Optional[str] = None
+    # 4. filename
     filename: Optional[str] = None
-    # 4. url
+    # 5. url
     url: Optional[str] = None
     options: Optional[Dict] = None
 
@@ -93,6 +95,8 @@ class MediaContent(typing.NamedTuple):
             result += ', raw_value=...)'
         elif self.mime_type:
             result += ', mime_type=%r)' % self.mime_type
+        elif self.file_id:
+            result += ', file_id=%r)' % self.file_id
         elif self.filename:
             result += ', filename=%r)' % self.filename
         elif self.url:
@@ -107,6 +111,7 @@ class MediaContent(typing.NamedTuple):
             "raw_value": self.raw_value,
             "media_type": self.media_type,
             "mime_type": self.mime_type,
+            "file_id": self.file_id,
             "filename": self.filename,
             "url": self.url,
             "options": self.options
@@ -128,6 +133,7 @@ class MediaContent(typing.NamedTuple):
             media_type=data["media_type"],
             data=bytes_data,
             mime_type=data.get("mime_type"),
+            file_id=data.get("file_id"),
             filename=data.get("filename"),
             url=data.get("url"),
             options=data.get("options")
@@ -138,10 +144,13 @@ class MediaContent(typing.NamedTuple):
         with open(path, 'rb') as file:
             file_data = file.read()
         mime_type, _ = mimetypes.guess_type(path)
-        if not mime_type:
-            raise ValueError("Unknown file type: " + path)
+        media_type = 'file'
+        if mime_type:
+            prefix = mime_type.split('/', 1)[0]
+            if prefix in ('image', 'video', 'audio'):
+                media_type = prefix
         return cls(
-            media_type=mime_type.split('/', 1)[0],
+            media_type=media_type,
             data=file_data,
             mime_type=mime_type
         )
@@ -379,7 +388,7 @@ class LLMModuleRequest(typing.NamedTuple):
     # 模型名称或模型标签（可含全局 :N 旋转后缀）
     model_name: Optional[str] = None
     model_rank: int = 0
-    rank_by_model: bool = False
+    provider_rank: int = 0
     context_messages: List[Message] = []
     media_content: Optional[List[MediaContent]] = None
 

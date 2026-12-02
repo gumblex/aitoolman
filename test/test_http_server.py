@@ -281,6 +281,95 @@ class TestParseOpenAIMessages(unittest.TestCase):
         self.assertEqual(result[0].media_content[0].url,
                          "https://example.com/x.png")
 
+    def test_image_input_image_part(self):
+        result = parse_openai_messages([{
+            "role": "user",
+            "content": [{"type": "input_image",
+                         "image_url": "https://example.com/x.png",
+                         "detail": "high"}],
+        }])
+        media = result[0].media_content[0]
+        self.assertEqual(media.media_type, "image")
+        self.assertEqual(media.url, "https://example.com/x.png")
+        self.assertEqual(media.options, {"detail": "high"})
+
+    def test_image_file_id_part(self):
+        result = parse_openai_messages([{
+            "role": "user",
+            "content": [{"type": "input_image", "file_id": "file-1"}],
+        }])
+        media = result[0].media_content[0]
+        self.assertEqual(media.media_type, "image")
+        self.assertEqual(media.file_id, "file-1")
+
+    def test_video_parts(self):
+        result = parse_openai_messages([{
+            "role": "user",
+            "content": [
+                {"type": "video_url",
+                 "video_url": {"url": "https://example.com/x.mp4"}},
+                {"type": "input_video", "file_id": "file-v"},
+            ],
+        }])
+        first, second = result[0].media_content
+        self.assertEqual(first.media_type, "video")
+        self.assertEqual(first.url, "https://example.com/x.mp4")
+        self.assertEqual(second.media_type, "video")
+        self.assertEqual(second.file_id, "file-v")
+
+    def test_file_input_file_data(self):
+        result = parse_openai_messages([{
+            "role": "user",
+            "content": [{"type": "input_file",
+                         "file_data": "aGVsbG8=",
+                         "filename": "doc.pdf"}],
+        }])
+        media = result[0].media_content[0]
+        self.assertEqual(media.media_type, "file")
+        self.assertEqual(media.data, "aGVsbG8=")
+        self.assertEqual(media.mime_type, "application/pdf")
+        self.assertEqual(media.filename, "doc.pdf")
+
+    def test_file_chat_file_part(self):
+        result = parse_openai_messages([{
+            "role": "user",
+            "content": [{"type": "file", "file": {"file_id": "file-2"}}],
+        }])
+        media = result[0].media_content[0]
+        self.assertEqual(media.media_type, "file")
+        self.assertEqual(media.file_id, "file-2")
+
+    def test_audio_input_audio_reverses_mime(self):
+        result = parse_openai_messages([{
+            "role": "user",
+            "content": [{"type": "input_audio",
+                         "input_audio": {"data": "AAAA", "format": "mp3"}}],
+        }])
+        media = result[0].media_content[0]
+        self.assertEqual(media.media_type, "audio")
+        self.assertEqual(media.data, "AAAA")
+        self.assertEqual(media.mime_type, "audio/mpeg")
+
+    def test_mixed_content_order_and_options(self):
+        result = parse_openai_messages([{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "hi"},
+                {"type": "image_url",
+                 "image_url": {"url": "https://example.com/x.png"},
+                 "custom": 1},
+                {"type": "input_audio",
+                 "input_audio": {"data": "AAAA", "format": "wav"}},
+                {"type": "input_file", "file_data": "aGVsbG8="},
+            ],
+        }])
+        self.assertEqual(result[0].content, "hi")
+        media = result[0].media_content
+        self.assertEqual([m.media_type for m in media],
+                         ["image", "audio", "file"])
+        self.assertEqual(media[0].options, {"custom": 1})
+        self.assertEqual(media[2].mime_type, "application/octet-stream")
+
     def test_unknown_part_raw_passthrough(self):
         raw = {"role": "user",
                "content": [{"type": "audio", "audio": {"data": "..."}}]}
