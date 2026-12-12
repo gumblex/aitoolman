@@ -371,6 +371,31 @@ direct_request = LLMDirectRequest(
 result = await app.call(direct_request)
 ```
 
+#### 3.1.5 模板渲染
+LLMApplication 的模板渲染由 `PromptTemplates` 负责。应用初始化时，会用配置中的 `[template]` 与 `[module]` 创建模板集合。
+`PromptTemplates` 可单独使用，用于模板渲染。
+
+```python
+from aitoolman import PromptTemplates
+
+templates = PromptTemplates.from_config(config_dict)
+
+# 全局模板直接使用模板名
+text = templates.render_template("greeting", name="World")
+
+# 模块模板使用 module/{模块名}/{模板名}
+text = templates.render_template("module/translator/user", text="Hello")
+```
+
+`PromptTemplates` 的主要接口：
+- `from_config(config_dict)`：根据配置创建模板集合
+- `render_template(name, **kwargs)`：渲染指定名称的模板
+- `has_template(name)`：判断模板是否存在
+- `list_templates()`：列出全部模板名称
+- `update_config(config_dict)`：按 `[template]`、`[module]` 分区合并新配置，同名模板覆盖，同名模块配置整体替换
+
+`LLMApplication.render_template` 是它的代理：渲染前会先将 `app.vars` 与调用时传入的关键字参数合并，同名时调用参数优先。
+
 ### 3.2 LLMWorkflow 类
 
 #### 3.2.1 核心概念

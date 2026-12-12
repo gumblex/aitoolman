@@ -202,6 +202,8 @@ Global templates, can be rendered using `LLMApplication.render_template`.
 "Template2" = "Template content {{text2}}"
 ```
 
+At runtime, `PromptTemplates.update_config` merges configuration by section: `[template]` and `[module]` are each merged one level deep, same-name templates are overwritten, and same-name module configurations are replaced as a whole.
+
 ### 2.4 [model_alias] Section
 Application-layer model alias configuration, which is used for flexible configuration of specific models.
 
@@ -215,6 +217,8 @@ Templates use Jinja2 syntax, supporting variable substitution and basic control 
 **Available Variables:**
 - Global variables defined in `app.vars`
 - Keyword arguments passed when calling the module
+
+Global and module templates (`module/{module_name}/{template_name}`) are managed and rendered by `PromptTemplates`; `LLMApplication.render_template` is its proxy, which first merges `app.vars` with the keyword arguments passed at call time (call arguments take precedence on name conflicts) and then renders.
 
 **Example:**
 ```jinja2

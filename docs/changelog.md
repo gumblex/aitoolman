@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+### 新增
+- 独立的 `PromptTemplates` 用于渲染模板文件（不含 LLM 调用）
+
 ## 0.11.0
 ### 新增
 - `resolve_model` 新增 `provider_rank` 参数，`LLMModuleRequest` 新增 `provider_rank` 字段

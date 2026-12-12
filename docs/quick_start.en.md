@@ -369,6 +369,31 @@ direct_request = LLMDirectRequest(
 result = await app.call(direct_request)
 ```
 
+#### 3.1.5 Template Rendering
+Template rendering in LLMApplication is handled by `PromptTemplates`. When the application is initialized, it creates a template collection from the `[template]` and `[module]` sections of the configuration.
+`PromptTemplates` can be used independently for rendering templates.
+
+```python
+from aitoolman import PromptTemplates
+
+templates = PromptTemplates.from_config(config_dict)
+
+# Global templates use the template name directly
+text = templates.render_template("greeting", name="World")
+
+# Module templates use module/{module_name}/{template_name}
+text = templates.render_template("module/translator/user", text="Hello")
+```
+
+Main interfaces of `PromptTemplates`:
+- `from_config(config_dict)`: create a template collection from configuration
+- `render_template(name, **kwargs)`: render the named template
+- `has_template(name)`: check whether a template exists
+- `list_templates()`: list all template names
+- `update_config(config_dict)`: merge new configuration by `[template]` and `[module]` sections; same-name templates are overwritten, and same-name module configurations are replaced as a whole
+
+`LLMApplication.render_template` is its proxy: before rendering, it merges `app.vars` with the keyword arguments passed at call time, with call arguments taking precedence on name conflicts.
+
 ### 3.2 LLMWorkflow Class
 
 #### 3.2.1 Core Concepts

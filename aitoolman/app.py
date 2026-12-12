@@ -3,14 +3,13 @@ import inspect
 import functools
 from typing import Any, Dict, Optional, Callable, List, Union, NamedTuple
 
-import jinja2
-
 from . import util
 from . import postprocess
 from . import client as _client
 from . import channel as _channel
 from .model import LLMDirectRequest, Message, MediaContent, LLMModuleResult, LLMModuleRequest, \
     FinishReason, LLMModuleRequestState, LLMNoAvailableModelError
+from .template import PromptTemplates
 
 
 logger = logging.getLogger(__name__)
@@ -26,53 +25,6 @@ class ModuleConfig(NamedTuple):
     stream: bool = False
     post_processor: Optional[str] = None
     options: Dict[str, Any] = {}
-
-
-class ConfigTemplateLoader(jinja2.BaseLoader):
-    """自定义Jinja2模板加载器，支持全局和模块模板交叉引用"""
-
-    def __init__(self, config_dict: Dict[str, Any]):
-        self.global_templates = config_dict.get('template', {})
-        self.modules = config_dict.get('module', {})
-
-    def get_source(self, environment, template):
-        """
-        获取模板源码
-        template 可以是:
-        - 'header' -> 全局模板
-        - 'module/task_planner/user' -> 模块task_planner的user模板
-        """
-        if template in self.global_templates:
-            source = self.global_templates[template]
-            return source, template, lambda: True
-        elif template.startswith('module/'):
-            # 模块模板: module/{module_name}/{template_name}
-            parts = template.split('/')
-            module_name = parts[1]
-            template_name = parts[2]
-            module_config = self.modules.get(module_name, {})
-            if template_name in module_config.get('template', {}):
-                source = module_config['template'][template_name]
-                return source, template, lambda: True
-        raise jinja2.TemplateNotFound(template)
-
-    def __contains__(self, item):
-        if item in self.global_templates:
-            return True
-        elif item.startswith('module/'):
-            parts = item.split('/')
-            module_name = parts[1]
-            template_name = parts[2]
-            return template_name in self.modules.get(module_name, {}).get('template', {})
-        return False
-
-    def list_templates(self):
-        """列出所有可用模板（调试用）"""
-        templates = list(self.global_templates.keys())
-        for module_name, module_config in self.modules.items():
-            for template_name in module_config.get('template', {}).keys():
-                templates.append(f"module/{module_name}/{template_name}")
-        return templates
 
 
 class _LLMModule(NamedTuple):
@@ -132,12 +84,8 @@ class LLMApplication:
         # 加载全局工具
         self.global_tools = self.config.get('tools', {})
 
-        # 初始化Jinja2环境，使用自定义loader
-        self.template_loader = ConfigTemplateLoader(config_dict)
-        self.jinja_env: jinja2.Environment = jinja2.Environment(
-            loader=self.template_loader,
-            autoescape=False
-        )
+        # 初始化模板渲染
+        self.prompt_templates = PromptTemplates.from_config(config_dict)
 
         if processors:
             self.processors.update(processors)
@@ -198,12 +146,12 @@ class LLMApplication:
         return self.processors.get(name)
 
     def has_template(self, template_name: str) -> bool:
-        return template_name in self.template_loader
+        return self.prompt_templates.has_template(template_name)
 
     def render_template(self, template_name: str, **kwargs) -> str:
         """渲染命名模板"""
         all_vars = {**self.vars, **kwargs}
-        return self.jinja_env.get_template(template_name).render(**all_vars)
+        return self.prompt_templates.render_template(template_name, **all_vars)
 
     def add_module(self, module_config: ModuleConfig):
         """添加LLM模块"""

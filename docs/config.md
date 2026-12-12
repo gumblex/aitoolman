@@ -201,6 +201,8 @@ client_tokens = ["sk-xxx"]
 "模板2" = "模板内容{{text2}}"
 ```
 
+运行期间可通过 `PromptTemplates.update_config` 动态合并配置：按 `[template]` 与 `[module]` 两个分区分别做一层合并，同名模板覆盖，同名模块配置整体替换。
+
 ### 2.4 [model_alias] 部分
 应用层模型别名配置，用于灵活配置具体模型。
 
@@ -214,6 +216,8 @@ client_tokens = ["sk-xxx"]
 **可用变量：**
 - `app.vars` 中定义的全局变量
 - 调用模块时传入的关键字参数
+
+全局模板与模块模板（`module/{模块名}/{模板名}`）由 `PromptTemplates` 统一管理与渲染；`LLMApplication.render_template` 是它的代理，先把 `app.vars` 与调用时传入的关键字参数合并（同名时调用参数优先）再渲染。
 
 **示例：**
 ```jinja2

@@ -1,4 +1,5 @@
 from .app import LLMApplication, ModuleConfig
+from .template import PromptTemplates
 from .client import LLMClient, LLMLocalClient
 from .channel import *
 from .model import *
